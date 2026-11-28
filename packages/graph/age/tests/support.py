@@ -7,7 +7,7 @@ the package's docker-compose example):
 
     COGNEE_AGE_TESTS=1            enable the integration tier (otherwise skipped)
     RUN_E2E_TESTS=1               enable the e2e tier (otherwise skipped)
-    GRAPH_DATABASE_HOST           default: age-db.age-test-robertk.svc.cluster.local
+    GRAPH_DATABASE_HOST           default: 
     GRAPH_DATABASE_PORT           default: 5432
     GRAPH_DATABASE_USERNAME       default: cognee
     GRAPH_DATABASE_PASSWORD       default: cognee
@@ -22,7 +22,7 @@ import socket
 
 AGE_IT = os.getenv("COGNEE_AGE_TESTS", "").lower() in ("1", "true", "yes")
 
-POD_HOST = "age-db.age-test-robertk.svc.cluster.local"
+POD_HOST = ""
 POD_PORT = "5432"
 POD_USER = "cognee"
 POD_PASSWORD = "cognee"
