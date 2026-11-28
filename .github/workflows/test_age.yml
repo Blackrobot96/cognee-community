@@ -1,0 +1,157 @@
+name: Test AGE Community Adapter
+
+on:
+  workflow_call:
+    inputs:
+      event-type:
+        required: false
+        type: string
+        default: "regular-testing-event"
+  workflow_dispatch:
+  pull_request:
+    branches: [ main, dev ]
+    paths:
+      - 'packages/graph/age/**'
+
+concurrency:
+  group: age-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-age:
+    name: "AGE Community Adapter Test"
+    runs-on: ubuntu-22.04
+    services:
+      age:
+        # Pinned to the server the adapter is tested against: PostgreSQL
+        # 18 + AGE 1.8. The image preloads the extension
+        # (shared_preload_libraries=age) and creates it in POSTGRES_DB at
+        # first init; every database gets it lazily via the adapter's
+        # best-effort CREATE EXTENSION.
+        image: apache/age:release_PG18_1.8.0
+        env:
+          POSTGRES_USER: cognee
+          POSTGRES_PASSWORD: cognee
+          POSTGRES_DB: cognee
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U cognee"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Community Setup
+        uses: ./.github/actions/community_setup
+        with:
+          python-version: '3.11.x'
+          package-path: packages/graph/age
+          event-type: ${{ inputs.event-type }}
+
+      - name: Run unit tier (offline contract tests)
+        working-directory: ./packages/graph/age
+        run: poetry run pytest tests/unit -q
+
+      - name: Run integration tier (live Apache AGE)
+        # Fail loudly rather than silently skipping: a closed port means a
+        # broken service container, not a green run.
+        env:
+          ENV: 'dev'
+          COGNEE_AGE_TESTS: '1'
+          GRAPH_DATABASE_HOST: 'localhost'
+          GRAPH_DATABASE_PORT: '5433'
+          GRAPH_DATABASE_USERNAME: 'cognee'
+          GRAPH_DATABASE_PASSWORD: 'cognee'
+          GRAPH_DATABASE_DBNAME: 'cognee'
+        working-directory: ./packages/graph/age
+        run: |
+          for i in {1..30}; do
+            if nc -z localhost 5433; then
+              echo "Apache AGE is ready"
+              break
+            fi
+            echo "Waiting for Apache AGE..."
+            sleep 2
+          done
+          nc -z localhost 5433 || { echo "Apache AGE did not become ready" >&2; exit 1; }
+          poetry run pytest tests/integration -q
+
+  test-age-e2e:
+    name: "AGE Community Adapter E2E Test"
+    runs-on: ubuntu-22.04
+    needs: test-age
+    services:
+      age:
+        image: apache/age:release_PG18_1.8.0
+        env:
+          POSTGRES_USER: cognee
+          POSTGRES_PASSWORD: cognee
+          POSTGRES_DB: cognee
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U cognee"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Community Setup
+        uses: ./.github/actions/community_setup
+        with:
+          python-version: '3.11.x'
+          package-path: packages/graph/age
+          event-type: ${{ inputs.event-type }}
+
+      - name: Require LLM and embedding secrets
+        # The e2e tests skip without keys; a skipped tier must not read as
+        # green.
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
+        run: |
+          for name in LLM_API_KEY EMBEDDING_API_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name secret is not available; the e2e tier cannot run" >&2
+              exit 1
+            fi
+          done
+
+      - name: Run AGE E2E Tests
+        env:
+          RUN_E2E_TESTS: '1'
+          # The service container is this job's own: drop leaked dataset graphs.
+          AGE_E2E_SWEEP: '1'
+          ENV: 'dev'
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_ENDPOINT: ${{ secrets.LLM_ENDPOINT }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_VERSION: ${{ secrets.LLM_API_VERSION }}
+          EMBEDDING_MODEL: ${{ secrets.EMBEDDING_MODEL }}
+          EMBEDDING_ENDPOINT: ${{ secrets.EMBEDDING_ENDPOINT }}
+          EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
+          EMBEDDING_API_VERSION: ${{ secrets.EMBEDDING_API_VERSION }}
+          GRAPH_DATABASE_PROVIDER: 'age'
+          GRAPH_DATABASE_HOST: 'localhost'
+          GRAPH_DATABASE_PORT: '5433'
+          GRAPH_DATABASE_USERNAME: 'cognee'
+          GRAPH_DATABASE_PASSWORD: 'cognee'
+          GRAPH_DATABASE_DBNAME: 'cognee'
+          GRAPH_DATASET_DATABASE_HANDLER: 'age_graph'
+        working-directory: ./packages/graph/age
+        run: |
+          for i in {1..30}; do
+            if nc -z localhost 5433; then
+              echo "Apache AGE is ready"
+              break
+            fi
+            echo "Waiting for Apache AGE..."
+            sleep 2
+          done
+          nc -z localhost 5433 || { echo "Apache AGE did not become ready" >&2; exit 1; }
+          poetry run pytest tests/e2e -q

@@ -105,3 +105,11 @@ jobs:
       event-type: ${{ inputs.event-type }}
     uses: ./.github/workflows/test_pggraph.yml
     secrets: inherit
+
+  test-age:
+    name: "AGE Community Adapter Test"
+    if: ${{ inputs.databases == 'all' || contains(inputs.databases, 'age') }}
+    with:
+      event-type: ${{ inputs.event-type }}
+    uses: ./.github/workflows/test_age.yml
+    secrets: inherit

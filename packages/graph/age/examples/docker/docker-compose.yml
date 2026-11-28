@@ -1,0 +1,25 @@
+services:
+  age:
+    # Pinned: the version the adapter's test suite runs against (PostgreSQL
+    # 18.6 + Apache AGE 1.8.0). The image preloads AGE
+    # (shared_preload_libraries=age) and creates the age extension, so no
+    # command override is needed.
+    image: apache/age:release_PG18_1.8.0
+    container_name: cognee-age
+    environment:
+      POSTGRES_USER: cognee
+      POSTGRES_PASSWORD: cognee
+      POSTGRES_DB: cognee
+    ports:
+      # Offset from 5432 so a local Postgres can keep running
+      - "5433:5432"
+    volumes:
+      - age_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cognee"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  age_data:
